@@ -127,33 +127,45 @@ Ejemplos: Craft con forja abierta → `CraftComponent` de la forja; Craft sin fo
 
 ### Assets del sistema viejo implicados (a deprecar/borrar en la fase de limpieza)
 
-Orden de trabajo acordado: **1. Payload y manager → 2. Acciones de contenedor (Split, Transfer, Drop) → 3. Limpieza de todo lo DEPRECATED → 4. Use.** Los pasos 1 y 2 están terminados. Hasta el paso 3 estos assets siguen existiendo:
+Orden de trabajo acordado: **1. Payload y manager → 2. Acciones de contenedor (Split, Transfer, Drop) → 3. Limpieza de todo lo DEPRECATED → 4. Use.** Los pasos 1 y 2 están terminados; el 3 está en curso.
 
-> Lista revisada contra el export completo del 08/11/2026.
+> Lista revisada contra el export completo del 08/11/2026. Progreso de la limpieza actualizado al 09/11/2026.
 
-- `BP_UseItemManager` (reemplazado por `BP_ExecActionManager`).
-- `GI_Sunyi`: el dispatcher `OnUseRequested` y su bind en el EventGraph, la construcción de `BP_UseItemManager`, `BuildActionRulesCache` (todavía aparece en el EventGraph), `GetActionRules`, `GetUseItem`, `ActionRules`/`ActionRulesMap` viejos.
-- `BPI_GIAccess`: `GetUseItem`.
-- `InventoryComponent`: los eventos `UseItem` (de `BPI_UseItemHandler`) y `ActionUseItem`, `ExecActions`, `GetExecutableAction`, `UseConsumable`, `ConsumeItem`, `ActionDisassemble`. Lo único implementado de Use en el sistema viejo es consumir 1 ítem de un stack consumible; se rehace al diseñar Use completo.
-- `BPI_SlotHandler`: las funciones de acción concretas salen de la interfaz.
-  - **Al quitar una función de una interfaz, Unreal no borra su grafo**: si solo tiene entradas, se vuelve un evento; si tiene salidas, se vuelve una función propia del Blueprint.
-  - `ActionSplitItem` **se queda** como función interna de `InventoryComponent` (la usa `ExecSplit`).
-  - `ActionDisassemble` es lógica de crafting y **se borra** (no se va a usar).
-  - `ActionUseItem`: se borra (solo la usa el sistema viejo).
-  - `ActionTransferItem`: hoy solo la usa `WBP_Inventory.RestoreInventories`. **Primero** se cambia esa llamada (ver *Zona especial* abajo) y después se borra.
-- `BPFL_Utilities`: `GetValidActions`, `ValidateTargetActions`.
-- `WBP_ContextMenu`: las variables sin uso `SlotTags`, `GI Sunyi Ref`, `SlotData` (y dejar de pasarlas desde `WBP_Slot`). `SelectClickedAction` ya usa `RequestAction`.
-- `WBP_Slot` (EventGraph): el clic del `ActionButton` que llama a `GetGI_Sunyi` → **`OnUseRequested`**, y el nodo huérfano `BPFL_Utilities.GetValidActions`. El clic se reconecta a `RequestAction` con `ActionTag` vacío (acción por defecto del ítem). **El Drag & Drop no es deprecado**: usa `BPI_SlotHandler` (`CanAcceptItem`, `SwapSlots`, `DropOnStack`) y `ValidateDragTransfer`.
-- `STR_UseItemPayload`, `BPI_UseItemHandler`, `STR_ActionRules`, `STR_ActionNames`, `DT_ActionList`, `DT_ActionNames`, `DT_ActionPropertyRule`.
-- Antes de borrar cada asset, confirmar con **Reference Viewer** que nadie más lo usa. Orden sugerido: primero quien llama, después lo llamado: cambio de `RestoreInventories` → `WBP_Slot` → `GI_Sunyi` / `BPI_GIAccess` → `InventoryComponent` → `BPI_SlotHandler` → `BP_UseItemManager` / `BPI_UseItemHandler` → structs y DataTables → `BPFL_Utilities` → variables de `WBP_ContextMenu`.
+**Reglas de la limpieza:** se borra primero quien llama y después lo llamado, para que compile en cada paso. Antes de borrar algo: **Find References** (o **Reference Viewer** para assets completos). Delete normal, nunca Force Delete. Commit al final de cada bloque.
+
+**Cómo se comporta Unreal al quitar funciones de una interfaz** (corregido 09/11/2026):
+- Si el Blueprint **quita la interfaz completa** (Class Settings → Implemented Interfaces), sus implementaciones sobreviven: las que solo tienen entradas se vuelven eventos; las que tienen salidas, funciones propias.
+- Si se **borra una sola función de la interfaz**, su implementación en el Blueprint **se borra con ella**. Para conservar esa lógica, primero hay que copiarla a una función propia y apuntar a ella a quien la llame.
+
+#### Bloque A: interfaz y llamadas de la UI — hecho (commit `b63452c`)
+- ~~`BPI_SlotHandler.ActionTransferItem`~~ → borrada. Antes se cambió `WBP_Inventory.RestoreInventories` a `PickupInActions` (ver *Zona especial*).
+- ~~`WBP_Slot`~~ → quitados: el clic del `ActionButton` que llamaba a `OnUseRequested` con `STR_UseItemPayload` (**queda sin acción**; se conecta a `RequestAction` con el payload nuevo cuando se diseñe Use), el nodo huérfano `GetValidActions`, el guardado y paso de `GI Sunyi Ref`, y el paso de `SlotTags` al menú. **`SlotTags` se queda en `WBP_Slot`**: la usa `OnDrop` para la zona especial.
+- ~~`WBP_ContextMenu`~~ → borradas `SlotTags`, `GI Sunyi Ref`, `SlotData` y variables sin uso.
+
+#### Bloque B: biblioteca, GameInstance y acceso — hecho (commit `b63452c`)
+- ~~`BPFL_Utilities`~~ → borradas `GetValidActions` y `ValidateTargetActions`. Se quedan `SetHandlers`, `SpawnItemInWorld` (la usa `RemoveItem`), `GetSpawnTransform` y las de interacción.
+- ~~`GI_Sunyi`~~ → quitados del `Event Init`: la construcción de `BP_UseItemManager`, `Set UseItemRef`, el bind a `OnUseRequested` y la llamada a `BuildActionRulesCache`. Borradas `BuildActionRulesCache`, `GetActionRules`, `GetUseItem`, el dispatcher `OnUseRequested` y las variables `UseItemClass`, `UseItemRef`, `ActionRules` y `ActionRulesMap` (viejas). La cadena del `Event Init` termina ahora en el bind de `OnDataWarning`.
+- ~~`BPI_GIAccess.GetUseItem`~~ → borrada. Se quedan `GetGI_Sunyi` (la usan `BP_SpawnManager`, `GM_Sunyi` y otros), `GetItemManager`, `GetSpawnManager`, `GetTooltipStudio` y `Get_ExecAction`.
+
+#### Bloque C: `InventoryComponent` y sus interfaces — en curso
+- ~~Eventos `UseItem` y `ActionUseItem`, `ExecActions`, `GetExecutableAction`~~ → borrados (`ExecActions` era la función monolítica vieja).
+- **`ConsumeItem` y `UseConsumable` se conservan a propósito** hasta diseñar Use completo: su implementación puede servir. Ya nadie las llama.
+- Quitar **`BPI_UseItemHandler`** de las interfaces implementadas de `InventoryComponent` (Class Settings).
+- `BPI_SlotHandler`: quitar **`ActionUseItem`**, **`ActionDisassemble`** (lógica de crafting que no se va a usar) y **`ActionSplitItem`**.
+  - **`ActionSplitItem` la usa `ExecSplit`.** Como al borrarla de la interfaz se borra también su implementación, antes hay que crear la función propia **`SplitItem`** (entradas `SlotIndex`, `Quantity`; salida `Success`) con la misma lógica: `InventoryContent[SlotIndex]` → `Make STR_Slot` (ItemID e InstanceID del slot, `Quantity` de la entrada) → `PickUpItem(NeedStack? = false)` → si `Success`, `RemoveItem(SlotIndex, Quantity, ShouldSpawn? = false)` → `true`; si no, `false`. Después se apunta `ExecSplit` a `SplitItem` y se prueba Split; recién entonces se borran las tres funciones de la interfaz.
+
+#### Bloque D: assets completos — pendiente
+- En orden, con Delete normal: `BP_UseItemManager` → `BPI_UseItemHandler` → `STR_UseItemPayload` → función `BP_ItemManager.GetMenuActions` (nadie la llama; es lo único que usa `DT_ActionNames`) → `DT_ActionNames` → `STR_ActionNames` → `DT_ActionList` → `STR_ActionRules` → `DT_ActionPropertyRule` y su struct.
+- Cierre: **Fix Up Redirectors** en `Content`, compilar todo, regresión completa en PIE, export nuevo y actualizar documentos.
 
 ### Lo que NO es del sistema viejo (no se borra)
 
 - **Zona especial de soltar (`WBP_Inventory`)**: `PendingUse`, `Save Transaction`, `RestoreInventories`, `ClearCacheZone`, `SpawnLoot`, `SpecialZoneReport`, `SpecialZoneVisibility`, `CreateHost` y la struct `STR_PendingToUse`. Tienen "Use" en el nombre por historia, pero son **el registro de transacciones de la zona**, no del sistema viejo de uso. Ver *Zona especial* abajo.
-- **Drag & Drop de `WBP_Slot`** (`OnDrop`, `ValidateDragTransfer`).
-- **`ActionSplitItem`** (pasa a función interna).
+- **Drag & Drop de `WBP_Slot`** (`OnDrop`, `ValidateDragTransfer`) y la variable `SlotTags` de `WBP_Slot`.
+- **La lógica de `ActionSplitItem`** (pasa a la función propia `SplitItem`).
+- **`ConsumeItem` y `UseConsumable`** de `InventoryComponent`, hasta diseñar Use.
 
-### Zona especial: cómo funciona y cambio pendiente
+### Zona especial: cómo funciona, cambios y bug pendiente
 
 | Momento | Qué pasa |
 |---|---|
@@ -163,11 +175,13 @@ Orden de trabajo acordado: **1. Payload y manager → 2. Acciones de contenedor 
 | Botón de tirar | **`SpawnLoot`** suelta al mundo todo lo de la zona, la vacía y limpia `PendingUse`. |
 | Cerrar el inventario sin tirar (`Destruct`) | **`RestoreInventories`** devuelve cada ítem a su inventario de origen y destruye el host. |
 
-**Cambio pendiente en `RestoreInventories`** (primer paso de la limpieza). Hoy, por cada registro: zona → `RemoveAnItem` y después origen → `ActionTransferItem(ItemData)`. Dos problemas:
-1. `ActionTransferItem` sale de `BPI_SlotHandler` en la limpieza, así que esta llamada se rompería.
-2. `ActionTransferItem` solo llama a `PickUpItem` e **ignora lo que no cupo**. Como el ítem ya se quitó de la zona, si el origen no tiene espacio (ej. el jugador llenó el hueco con otro ítem antes de cerrar), ese ítem **se pierde**.
+**Cambio hecho en `RestoreInventories`** (08/11/2026, commit `5a25dbe`). Antes, por cada registro: zona → `RemoveAnItem` y después origen → `ActionTransferItem(ItemData)`, que ignoraba lo que no cabía (el ítem se perdía si el origen estaba lleno). Ahora:
+- Origen → **`PickupInActions`(`ItemData`, `NeedStack? = true`)** → *Procesado* = cantidad − `QuantityRemaining`.
+- Si *Procesado* > 0 → zona → `RemoveAnItem(TargetSlotIndex, Procesado, ShouldSpawn = false)`.
+- Si `QuantityRemaining` > 0 → zona → `RemoveAnItem(TargetSlotIndex, QuantityRemaining, ShouldSpawn = true)`: lo que no cabe se suelta al mundo ("nada se pierde").
 
-Corrección propuesta:
-- Reemplazar `ActionTransferItem` por **`PickupInActions`(`ItemData`, `NeedStack? = true`)**, que ya está en `BPI_SlotHandler` y devuelve `QuantityRemaining`.
-- Invertir el orden: **primero devolver al origen, después quitar de la zona solo lo que entró** (cantidad − `QuantityRemaining`), igual que `ExecTransfer`.
-- Lo que no quepa en el origen se suelta al mundo, porque la zona se destruye al cerrar ("nada se pierde").
+**Bug pendiente: duplicado con Swap** (confirmado en PIE el 09/11/2026; **diferido a otra etapa del desarrollo**, no entra en la limpieza).
+- **Cómo pasa:** meter un ítem en la zona y luego arrastrar otro ítem **encima** (slot ocupado) → Swap: el primero vuelve al inventario, pero **su registro en `PendingUse` no se borra** (`ClearCacheZone` solo corre cuando el ítem sale arrastrado desde la zona). Al cerrar, `RestoreInventories` lo devuelve otra vez → duplicado. `SpawnLoot` también suelta según los registros, así que puede duplicar en el mundo.
+- **Problemas relacionados:** `Save Transaction` compara solo con el primer registro antes de agregar (puede duplicar registros); un Swap **desde** la zona sobre un slot ocupado mete un ítem en la zona sin registro (se pierde al cerrar); mover ítems dentro de la zona deja `TargetSlotIndex` desactualizado.
+- **Solución elegida (opción 1):** la zona **deja de llevar registro**. `RestoreInventories`, `SpawnLoot` y `SpecialZoneVisibility` leen **lo que realmente hay en la zona** con `BPI_SlotHandler.GetContent`. Al cerrar, todo vuelve **al inventario del jugador** (lo que no quepa se suelta al mundo). Diferencia aceptada: un ítem sacado de un cofre a la zona vuelve al inventario del jugador, no al cofre (el cofre ya permitió sacarlo).
+- Plan para cuando se retome: (1) función `ZoneHasItems?` y `SpecialZoneVisibility` usándola; (2) `RestoreInventories` recorre `GetContent` de la zona; (3) `SpawnLoot` tira el contenido real; (4) `WBP_Slot.OnDrop` deja de llamar a `SpecialZoneReport` / `ClearCacheZone` y actualiza la visibilidad después de mover; (5) borrar `Save Transaction`, `ClearCacheZone`, `SpecialZoneReport` (también de `BPI_UiHandler`), `PendingUse` y `STR_PendingToUse`.
