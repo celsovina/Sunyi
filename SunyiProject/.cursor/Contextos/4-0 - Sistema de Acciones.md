@@ -127,9 +127,9 @@ Ejemplos: Craft con forja abierta → `CraftComponent` de la forja; Craft sin fo
 
 ### Assets del sistema viejo implicados (a deprecar/borrar en la fase de limpieza)
 
-Orden de trabajo acordado: **1. Payload y manager → 2. Acciones de contenedor (Split, Transfer, Drop) → 3. Limpieza de todo lo DEPRECATED → 4. Use.** Los pasos 1 y 2 están terminados; el 3 está en curso.
+Orden de trabajo acordado: **1. Payload y manager → 2. Acciones de contenedor (Split, Transfer, Drop) → 3. Limpieza de todo lo DEPRECATED → 4. Use.** Los pasos 1, 2 y 3 están terminados (limpieza cerrada el 30/11/2026); sigue el 4, Use.
 
-> Lista revisada contra el export completo del 08/11/2026. Progreso de la limpieza actualizado al 09/11/2026.
+> Lista revisada contra el export completo del 08/11/2026. Limpieza cerrada el 30/11/2026: una búsqueda en todos los `.uasset`/`.umap` de `Content` ya no encuentra ningún nombre del sistema viejo, ni redirectors sueltos.
 
 **Reglas de la limpieza:** se borra primero quien llama y después lo llamado, para que compile en cada paso. Antes de borrar algo: **Find References** (o **Reference Viewer** para assets completos). Delete normal, nunca Force Delete. Commit al final de cada bloque.
 
@@ -144,25 +144,29 @@ Orden de trabajo acordado: **1. Payload y manager → 2. Acciones de contenedor 
 
 #### Bloque B: biblioteca, GameInstance y acceso — hecho (commit `b63452c`)
 - ~~`BPFL_Utilities`~~ → borradas `GetValidActions` y `ValidateTargetActions`. Se quedan `SetHandlers`, `SpawnItemInWorld` (la usa `RemoveItem`), `GetSpawnTransform` y las de interacción.
-- ~~`GI_Sunyi`~~ → quitados del `Event Init`: la construcción de `BP_UseItemManager`, `Set UseItemRef`, el bind a `OnUseRequested` y la llamada a `BuildActionRulesCache`. Borradas `BuildActionRulesCache`, `GetActionRules`, `GetUseItem`, el dispatcher `OnUseRequested` y las variables `UseItemClass`, `UseItemRef`, `ActionRules` y `ActionRulesMap` (viejas). La cadena del `Event Init` termina ahora en el bind de `OnDataWarning`.
+- ~~`GI_Sunyi`~~ → quitados del `Event Init`: la construcción de `BP_UseItemManager`, `Set UseItemRef`, el bind a `OnUseRequested` y la llamada a `BuildActionRulesCache`. Borradas `BuildActionRulesCache`, `GetActionRules`, `GetUseItem`, el dispatcher `OnUseRequested` y las variables `ActionRules` y `ActionRulesMap` (viejas). `UseItemClass` y `UseItemRef` quedaron vivas y se borraron al empezar el Bloque D. La cadena del `Event Init` termina ahora en el bind de `OnDataWarning`.
 - ~~`BPI_GIAccess.GetUseItem`~~ → borrada. Se quedan `GetGI_Sunyi` (la usan `BP_SpawnManager`, `GM_Sunyi` y otros), `GetItemManager`, `GetSpawnManager`, `GetTooltipStudio` y `Get_ExecAction`.
 
-#### Bloque C: `InventoryComponent` y sus interfaces — en curso
-- ~~Eventos `UseItem` y `ActionUseItem`, `ExecActions`, `GetExecutableAction`~~ → borrados (`ExecActions` era la función monolítica vieja).
+#### Bloque C: `InventoryComponent` y sus interfaces — hecho (commits `a98de50` y `c60d6ef`)
+- ~~`BPI_UseItemHandler`~~ → quitada de las interfaces implementadas de `InventoryComponent` (Class Settings).
+- ~~Eventos `UseItem` y `ActionUseItem`, `ExecActions`, `GetExecutableAction`~~ → borrados (`ExecActions` era la función monolítica vieja). Con `GetExecutableAction` se fueron las últimas referencias a `STR_UseItemPayload` dentro del componente.
+- ~~`BPI_SlotHandler`: `ActionUseItem`, `ActionDisassemble` (crafting que no se va a usar) y `ActionSplitItem`~~ → borradas.
+- **Split vive en la función propia `ActionSplit`** de `InventoryComponent` (entradas `SlotIndex`, `Quantity`; salida `Success`), que llama `ExecSplit`. Lógica: `InventoryContent[SlotIndex]` → `Make STR_Slot` (ItemID e InstanceID del slot, `Quantity` de la entrada) → `PickUpItem(NeedStack? = false)` → si `Success`, `RemoveItem(SlotIndex, Quantity, ShouldSpawn? = false)` → `true`; si no, `false`.
 - **`ConsumeItem` y `UseConsumable` se conservan a propósito** hasta diseñar Use completo: su implementación puede servir. Ya nadie las llama.
-- Quitar **`BPI_UseItemHandler`** de las interfaces implementadas de `InventoryComponent` (Class Settings).
-- `BPI_SlotHandler`: quitar **`ActionUseItem`**, **`ActionDisassemble`** (lógica de crafting que no se va a usar) y **`ActionSplitItem`**.
-  - **`ActionSplitItem` la usa `ExecSplit`.** Como al borrarla de la interfaz se borra también su implementación, antes hay que crear la función propia **`SplitItem`** (entradas `SlotIndex`, `Quantity`; salida `Success`) con la misma lógica: `InventoryContent[SlotIndex]` → `Make STR_Slot` (ItemID e InstanceID del slot, `Quantity` de la entrada) → `PickUpItem(NeedStack? = false)` → si `Success`, `RemoveItem(SlotIndex, Quantity, ShouldSpawn? = false)` → `true`; si no, `false`. Después se apunta `ExecSplit` a `SplitItem` y se prueba Split; recién entonces se borran las tres funciones de la interfaz.
 
-#### Bloque D: assets completos — pendiente
-- En orden, con Delete normal: `BP_UseItemManager` → `BPI_UseItemHandler` → `STR_UseItemPayload` → función `BP_ItemManager.GetMenuActions` (nadie la llama; es lo único que usa `DT_ActionNames`) → `DT_ActionNames` → `STR_ActionNames` → `DT_ActionList` → `STR_ActionRules` → `DT_ActionPropertyRule` y su struct.
-- Cierre: **Fix Up Redirectors** en `Content`, compilar todo, regresión completa en PIE, export nuevo y actualizar documentos.
+#### Bloque D: assets completos — hecho (commit `ac10ef2`)
+- ~~`GI_Sunyi`: variables `UseItemClass` y `UseItemRef`~~ → borradas (eran la última referencia a `BP_UseItemManager`).
+- ~~`BP_UseItemManager`, `BPI_UseItemHandler`, `STR_UseItemPayload`~~ → borrados.
+- ~~Función `BP_ItemManager.GetMenuActions`~~ → borrada (nadie la llamaba; era lo único que usaba `DT_ActionNames`).
+- ~~`DT_ActionNames` / `STR_ActionNames`, `DT_ActionList` / `STR_ActionRules`, `DT_ActionPropertyRule` / `STR_PropertyRule`~~ → borrados.
+- Cierre: Fix Up Redirectors en `Content`, compilar todo, regresión en PIE. Quedan carpetas vacías (`DataTables/ContextMenu`, `DataTables/UseItem`, `Structs/UseItem`, `Structs/Items/UseStructs`) que se pueden borrar sin efecto en el repo.
+- Pendiente: export nuevo de `ContextFunctions` (el actual es anterior a la limpieza y todavía muestra lo borrado).
 
 ### Lo que NO es del sistema viejo (no se borra)
 
 - **Zona especial de soltar (`WBP_Inventory`)**: `PendingUse`, `Save Transaction`, `RestoreInventories`, `ClearCacheZone`, `SpawnLoot`, `SpecialZoneReport`, `SpecialZoneVisibility`, `CreateHost` y la struct `STR_PendingToUse`. Tienen "Use" en el nombre por historia, pero son **el registro de transacciones de la zona**, no del sistema viejo de uso. Ver *Zona especial* abajo.
 - **Drag & Drop de `WBP_Slot`** (`OnDrop`, `ValidateDragTransfer`) y la variable `SlotTags` de `WBP_Slot`.
-- **La lógica de `ActionSplitItem`** (pasa a la función propia `SplitItem`).
+- **La lógica de Split**, ahora en la función propia `ActionSplit` de `InventoryComponent`.
 - **`ConsumeItem` y `UseConsumable`** de `InventoryComponent`, hasta diseñar Use.
 
 ### Zona especial: cómo funciona, cambios y bug pendiente
